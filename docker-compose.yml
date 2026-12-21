@@ -1,0 +1,75 @@
+services:
+
+  consul:
+    image: hashicorp/consul:1.19
+    container_name: consul
+    command: agent -dev -client=0.0.0.0 -ui
+    ports:
+      - "8500:8500"
+    networks: [ms-net]
+
+  mysql:
+    image: mysql:8.0
+    container_name: mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "3307:3306"        # 3307 côté hôte pour ne pas entrer en conflit avec un MySQL local
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [ms-net]
+
+  client:
+    build: ./client
+    container_name: service-client
+    depends_on:
+      consul:
+        condition: service_started
+      mysql:
+        condition: service_healthy
+    environment:
+      CONSUL_HOST: consul
+      DB_URL: jdbc:mysql://mysql:3306/clientservicedb?createDatabaseIfNotExist=true
+      DB_USER: root
+      DB_PASSWORD: root
+    ports:
+      - "8081:8081"
+    networks: [ms-net]
+
+  gateway:
+    build: ./gateway
+    container_name: service-gateway
+    depends_on:
+      - consul
+    environment:
+      CONSUL_HOST: consul
+    ports:
+      - "8888:8888"
+    networks: [ms-net]
+
+  car:
+    build: ./car
+    container_name: service-car
+    depends_on:
+      consul:
+        condition: service_started
+      mysql:
+        condition: service_healthy
+      gateway:
+        condition: service_started
+    environment:
+      CONSUL_HOST: consul
+      DB_URL: jdbc:mysql://mysql:3306/carservicedb?createDatabaseIfNotExist=true
+      DB_USER: root
+      DB_PASSWORD: root
+      CLIENT_SERVICE_URL: http://gateway:8888/SERVICE-CLIENT
+    ports:
+      - "8082:8082"
+    networks: [ms-net]
+
+networks:
+  ms-net:
+    driver: bridge
